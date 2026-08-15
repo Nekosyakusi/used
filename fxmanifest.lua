@@ -10,6 +10,7 @@ version '2.0.3'
 shared_scripts {
     '@ox_lib/init.lua',
     'config/config.lua',
+    'shared/main.lua',
     'locales/*.lua'
 }
 

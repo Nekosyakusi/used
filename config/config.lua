@@ -107,8 +107,28 @@ Config.Locations = {
         }
     },
 
-    -- 6. 受取時 車両スポーン座標
+    -- 6. 受取時 車両スポーン座標 (先頭から順に空いている場所を探して使用)
     DeliverySpawnPoint = vector4(1138.54, -768.75, 57.61, 339.5),
+    DeliverySpawnPointsAlt = {
+        vector4(1141.60, -765.20, 57.61, 339.5),
+        vector4(1144.60, -761.70, 57.61, 339.5),
+    },
+}
+
+-- 納車設定 (Jobメンバーが会社に車両を受け取った時の扱い)
+Config.Delivery = {
+    -- true: player_vehicles の所有者を会社名義へ変更 (元所有者のガレージから出せなくなる)
+    -- false: player_vehicles から行を削除する
+    TransferToCompany = true,
+    CompanyCitizenId = 'redline_company', -- 会社名義として使う citizenid
+    CompanyGarage = 'usedcar_lot',        -- 会社保管中の garage_id
+}
+
+-- 受取設定
+Config.Pickup = {
+    -- スポーン場所が全て塞がっている場合に車両を預けるガレージ
+    FallbackGarage = 'Legion Square',
+    SpawnClearRadius = 2.5,
 }
 
 -- 車両展示スロットの座標リスト (展示スロット1〜4)

@@ -248,8 +248,15 @@ RegisterNUICallback('claimVehicle', function(data, cb)
             lib.notify({ title = 'Redline 中古車', description = '車両を受け取りました。', type = 'success' })
             cb({ success = true })
         else
-            lib.notify({ title = 'Redline 中古車', description = spawnMsg, type = 'error' })
-            cb({ success = false, message = spawnMsg })
+            local stored = lib.callback.await('ns-usedcardealer:server:store-pickup-vehicle', false, data)
+            if stored and stored.success then
+                CloseAllUI()
+                lib.notify({ title = 'Redline 中古車', description = stored.message, type = 'success' })
+                cb({ success = true, message = stored.message })
+            else
+                lib.notify({ title = 'Redline 中古車', description = spawnMsg, type = 'error' })
+                cb({ success = false, message = spawnMsg })
+            end
         end
     else
         cb(res)

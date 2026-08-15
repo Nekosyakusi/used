@@ -259,7 +259,19 @@ lib.callback.register('ns-usedcardealer:server:deliver-vehicle', function(source
     local performance = ParseVehiclePerformance(props.mods or props)
     local discountedPrice, dealershipPrice, minBid, instant = GetVehiclePrices(model)
 
-    MySQL.query.await('DELETE FROM player_vehicles WHERE plate = ?', { plate })
+    if Config.Delivery and Config.Delivery.TransferToCompany then
+        MySQL.update.await([[
+            UPDATE player_vehicles
+            SET citizenid = ?, garage_id = ?, in_garage = 1, state = 1
+            WHERE plate = ?
+        ]], {
+            Config.Delivery.CompanyCitizenId or 'redline_company',
+            Config.Delivery.CompanyGarage or 'usedcar_lot',
+            plate
+        })
+    else
+        MySQL.query.await('DELETE FROM player_vehicles WHERE plate = ?', { plate })
+    end
 
     MySQL.insert.await([[
         INSERT INTO usedcar_vehicles 
@@ -787,7 +799,7 @@ lib.callback.register('ns-usedcardealer:server:get-pickup-vehicle-info', functio
     }
 end)
 
-lib.callback.register('ns-usedcardealer:server:confirm-pickup-vehicle', function(source, data)
+local function ClaimPickupVehicle(source, data, storeInGarage)
     local src = source
     local Player = QBCore.Functions.GetPlayer(src)
     if not Player then return { success = false, message = 'プレイヤー情報が見つかりません。' } end
@@ -802,33 +814,49 @@ lib.callback.register('ns-usedcardealer:server:confirm-pickup-vehicle', function
     local pData = pickup[1]
     local vehInfo = json.decode(pData.vehicle_data) or {}
     local citizenid = Player.PlayerData.citizenid
+    local garage = Config.Pickup and Config.Pickup.FallbackGarage or 'Legion Square'
+    local inGarage = storeInGarage and 1 or 0
+    local state = storeInGarage and 1 or 0
 
     MySQL.update.await([[
         INSERT INTO player_vehicles (citizenid, plate, vehicle, mods, in_garage, garage_id, state)
-        VALUES (?, ?, ?, ?, 0, 'Legion Square', 0)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
         citizenid = VALUES(citizenid),
         vehicle = VALUES(vehicle),
         mods = VALUES(mods),
-        in_garage = 0,
-        garage_id = 'Legion Square',
-        state = 0
+        in_garage = VALUES(in_garage),
+        garage_id = VALUES(garage_id),
+        state = VALUES(state)
     ]], {
         citizenid,
         plate,
         vehInfo.model or 'adder',
-        vehInfo.mods or '{}'
+        vehInfo.mods or '{}',
+        inGarage,
+        garage,
+        state
     })
 
     MySQL.update.await('UPDATE usedcar_pickup_queue SET is_claimed = 1, claimed_at = NOW() WHERE plate = ?', { plate })
     MySQL.update.await('UPDATE usedcar_vehicles SET status = \'sold\', current_owner = ? WHERE plate = ?', { citizenid, plate })
-    DebugLog('Claimed pickup vehicle:', plate, 'for citizenid:', citizenid)
+    DebugLog('Claimed pickup vehicle:', plate, 'for citizenid:', citizenid, 'storeInGarage:', tostring(storeInGarage))
 
     return {
         success = true,
-        message = ('車両 [%s] を受け取りました。'):format(plate),
+        message = storeInGarage
+            and ('受け取り場所が塞がっていたため、車両 [%s] を %s ガレージに保管しました。'):format(plate, garage)
+            or ('車両 [%s] を受け取りました。'):format(plate),
         vehicleData = vehInfo
     }
+end
+
+lib.callback.register('ns-usedcardealer:server:confirm-pickup-vehicle', function(source, data)
+    return ClaimPickupVehicle(source, data, false)
+end)
+
+lib.callback.register('ns-usedcardealer:server:store-pickup-vehicle', function(source, data)
+    return ClaimPickupVehicle(source, data, true)
 end)
 
 lib.callback.register('ns-usedcardealer:server:admin-return-vehicle', function(source, data)
