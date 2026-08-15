@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NS-UsedCarDealer - Redline Dealership</title>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- Vue 3 (ローカル同梱スクリプト) -->
+  <script src="js/vue.global.prod.js"></script>
+</head>
+<body>
+  <div id="app" v-cloak>
+    <!-- 全体コンテナ -->
+    <div class="dealer-container" v-if="activeView !== 'none'">
+      
+      <!-- ヘッダーバー -->
+      <header class="app-header">
+        <div class="brand-info">
+          <div class="brand-logo">
+            <i class="fas fa-car"></i>
+          </div>
+          <div>
+            <h1 class="brand-title">REDLINE <span>USED CARS</span></h1>
+            <p class="brand-subtitle">Energy RedLine 中古車オークション & ディーラー管理</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button class="close-btn" @click="closeUI" title="閉じる (ESC)">
+            <i class="fas fa-times"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- ========================================== -->
+      <!-- 1. 一般プレイヤー: オークション閲覧VIEW -->
+      <!-- ========================================== -->
+      <main class="main-content" v-if="activeView === 'auction'">
+        <div class="auction-header">
+          <div class="class-filters">
+            <button 
+              class="filter-btn" 
+              :class="{ active: selectedClass === 'all' }" 
+              @click="selectedClass = 'all'">
+              <i class="fas fa-border-all"></i> すべて ({{ activeAuctions.length }})
+            </button>
+            <button 
+              v-for="cls in vehicleClasses" 
+              :key="cls" 
+              class="filter-btn"
+              :class="{ active: selectedClass === cls }"
+              @click="selectedClass = cls">
+              {{ cls }} ({{ getClassCount(cls) }})
+            </button>
+          </div>
+        </div>
+
+        <!-- オークション一覧カードグリッド -->
+        <div class="cards-grid" v-if="filteredAuctions.length > 0">
+          <div 
+            class="vehicle-card" 
+            v-for="auc in filteredAuctions" 
+            :key="auc.auction_id"
+            @click="openDetailModal(auc)">
+            <div class="card-img-wrap">
+              <img :src="auc.image_url || defaultCarImage" alt="Vehicle Image" @error="handleImgError" />
+              <span class="class-badge">{{ auc.class_name || 'Vehicle' }}</span>
+              <span class="plate-badge">{{ auc.plate }}</span>
+              <span class="display-badge" v-if="auc.display_slot">
+                <i class="fas fa-star"></i> 展示中 (スロット{{ auc.display_slot }})
+              </span>
+            </div>
+            <div class="card-body">
+              <h3 class="vehicle-title">{{ auc.name }}</h3>
+              <div class="price-row">
+                <div class="price-box">
+                  <span class="price-label">現在最高入札</span>
+                  <span class="price-val highlight">${{ formatPrice(auc.current_bid) }}</span>
+                </div>
+                <div class="price-box" v-if="auc.instant_price > 0">
+                  <span class="price-label">即決価格</span>
+                  <span class="price-val instant">${{ formatPrice(auc.instant_price) }}</span>
+                </div>
+              </div>
+              <div class="time-footer">
+                <i class="far fa-clock"></i> 残り: {{ getRemainingTime(auc.end_time_ms) }}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="empty-state" v-else>
+          <i class="fas fa-car-crash"></i>
+          <h3>現在出品されている車両はありません</h3>
+          <p>新しい出品をお待ちください。</p>
+        </div>
+      </main>
+
+      <!-- ========================================== -->
+      <!-- 2. 出品端末 VIEW (Job専用) -->
+      <!-- ========================================== -->
+      <main class="main-content" v-if="activeView === 'listing'">
+        <div class="listing-tabs">
+          <button class="nav-tab" :class="{ active: listingTab === 'create' }" @click="listingTab = 'create'">
+            <i class="fas fa-plus-circle"></i> 会社保管車両を出品する
+          </button>
+          <button class="nav-tab" :class="{ active: listingTab === 'cancel' }" @click="listingTab = 'cancel'">
+            <i class="fas fa-ban"></i> 出品中車両の管理 / キャンセル
+          </button>
+        </div>
+
+        <div class="listing-pane" v-if="listingTab === 'create'">
+          <div class="split-view">
+            <div class="list-sidebar">
+              <h3><i class="fas fa-warehouse"></i> 会社保有車両一覧 ({{ companyVehicles.length }})</h3>
+              <div class="select-list">
+                <div 
+                  class="select-item" 
+                  v-for="veh in companyVehicles" 
+                  :key="veh.id"
+                  :class="{ selected: selectedListingVehicle && selectedListingVehicle.id === veh.id }"
+                  @click="selectListingVehicle(veh)">
+                  <div class="item-header">
+                    <span class="veh-name">{{ veh.name }}</span>
+                    <span class="veh-plate">{{ veh.plate }}</span>
+                  </div>
+                  <span class="item-sub">元所有者: {{ veh.original_owner_name || '不明' }}</span>
+                </div>
+                <div class="empty-notice" v-if="companyVehicles.length === 0">
+                  納車済みの保管車両はありません。
+                </div>
+              </div>
+            </div>
+
+            <div class="form-container" v-if="selectedListingVehicle">
+              <h3><i class="fas fa-tags"></i> 出品パラメータ設定</h3>
+              
+              <div class="performance-summary">
+                <h4><i class="fas fa-tachometer-alt"></i> 車両パフォーマンス (jg-mechanic)</h4>
+                <div class="perf-grid">
+                  <div class="perf-item">
+                    <span>エンジン</span>
+                    <strong>{{ getPerfLabel('engine', selectedListingVehicle.performance?.engine) }}</strong>
+                  </div>
+                  <div class="perf-item">
+                    <span>ブレーキ</span>
+                    <strong>{{ getPerfLabel('brakes', selectedListingVehicle.performance?.brakes) }}</strong>
+                  </div>
+                  <div class="perf-item">
+                    <span>サスペンション</span>
+                    <strong>{{ getPerfLabel('suspension', selectedListingVehicle.performance?.suspension) }}</strong>
+                  </div>
+                  <div class="perf-item">
+                    <span>ミッション</span>
+                    <strong>{{ getPerfLabel('transmission', selectedListingVehicle.performance?.transmission) }}</strong>
+                  </div>
+                  <div class="perf-item">
+                    <span>アーマー</span>
+                    <strong>{{ getPerfLabel('armour', selectedListingVehicle.performance?.armour) }}</strong>
+                  </div>
+                  <div class="perf-item">
+                    <span>ターボ</span>
+                    <strong>{{ selectedListingVehicle.performance?.turbo ? '装着済' : '未装着' }}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-grid">
+                <div class="form-group">
+                  <label>最低入札価格 ($)</label>
+                  <input type="number" v-model.number="listingForm.minPrice" min="1000" step="1000" />
+                </div>
+                <div class="form-group">
+                  <label>即決価格 ($) ※0で無効</label>
+                  <input type="number" v-model.number="listingForm.instantPrice" min="0" step="1000" />
+                </div>
+                <div class="form-group">
+                  <label>出品期間 (日)</label>
+                  <input type="number" v-model.number="listingForm.durationDays" :min="listingConfig.minDays" :max="listingConfig.maxDays" />
+                  <small class="form-hint">{{ listingConfig.minDays }}日 〜 {{ listingConfig.maxDays }}日間で設定</small>
+                </div>
+                <div class="form-group">
+                  <label>車両画像 URL (任意)</label>
+                  <input type="text" v-model="listingForm.imageUrl" placeholder="https://example.com/car.png" />
+                </div>
+              </div>
+
+              <div class="action-footer">
+                <button class="btn btn-primary" @click="submitCreateAuction">
+                  <i class="fas fa-upload"></i> この内容でオークションに出品する
+                </button>
+              </div>
+            </div>
+            <div class="form-container empty-select" v-else>
+              <i class="fas fa-hand-pointer"></i>
+              <p>左側のリストから出品したい車両を選択してください。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="listing-pane" v-if="listingTab === 'cancel'">
+          <h3><i class="fas fa-list"></i> 出品中オークション一覧</h3>
+          <div class="table-card">
+            <table class="custom-table">
+              <thead>
+                <tr>
+                  <th>ナンバー</th>
+                  <th>車両名</th>
+                  <th>最低入札</th>
+                  <th>現在入札</th>
+                  <th>即決価格</th>
+                  <th>残り時間</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="auc in activeAuctions" :key="auc.auction_id">
+                  <td><span class="badge">{{ auc.plate }}</span></td>
+                  <td><strong>{{ auc.name }}</strong></td>
+                  <td>${{ formatPrice(auc.min_price) }}</td>
+                  <td class="highlight">${{ formatPrice(auc.current_bid) }}</td>
+                  <td>{{ auc.instant_price > 0 ? '$' + formatPrice(auc.instant_price) : 'なし' }}</td>
+                  <td>{{ getRemainingTime(auc.end_time_ms) }}</td>
+                  <td>
+                    <button class="btn btn-danger btn-sm" @click="submitCancelAuction(auc.auction_id)">
+                      <i class="fas fa-times"></i> 出品キャンセル
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="activeAuctions.length === 0">
+                  <td colspan="7" class="text-center">現在出品中のオークションはありません。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+
+      <!-- ========================================== -->
+      <!-- 3. 車両受取場所 VIEW (一般プレイヤー) -->
+      <!-- ========================================== -->
+      <main class="main-content" v-if="activeView === 'pickup'">
+        <div class="pickup-header">
+          <h2><i class="fas fa-key"></i> 車両のお引き渡し</h2>
+          <p>落札された車両や、返却された車両を受け取ることができます。</p>
+        </div>
+
+        <div class="cards-grid">
+          <div class="vehicle-card pickup-card" v-for="veh in pickupVehicles" :key="veh.id">
+            <div class="card-body">
+              <span class="badge badge-success" v-if="veh.reason === 'auction_won'">落札車両</span>
+              <span class="badge badge-primary" v-else-if="veh.reason === 'instant_won'">即決落札車両</span>
+              <span class="badge badge-warning" v-else>返却車両</span>
+
+              <h3 class="vehicle-title">{{ veh.vehicle_data?.name || veh.plate }}</h3>
+              <p class="plate-info">ナンバー: <strong>{{ veh.plate }}</strong></p>
+
+              <button class="btn btn-primary btn-block" @click="claimVehicle(veh.plate)">
+                <i class="fas fa-car"></i> 車両を受け取って出庫する
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- ========================================== -->
+      <!-- 4. 管理者 VIEW (4タブ構成 + ホームに戻る) -->
+      <!-- ========================================== -->
+      <main class="main-content" v-if="activeView === 'admin'">
+        
+        <!-- 管理者ホーム画面 (4タイル) -->
+        <div class="admin-home" v-if="adminTab === 'home'">
+          <div class="admin-grid">
+            <div class="admin-card" @click="adminTab = 'auctions'">
+              <i class="fas fa-gavel"></i>
+              <h3>オークション管理</h3>
+              <p>出品中車両の確認・車両展示・出品キャンセル</p>
+            </div>
+            <div class="admin-card" @click="adminTab = 'vehicles'">
+              <i class="fas fa-warehouse"></i>
+              <h3>保有車両管理</h3>
+              <p>会社保管車両の元所有者返却・海外輸出</p>
+            </div>
+            <div class="admin-card" @click="adminTab = 'prices'">
+              <i class="fas fa-tags"></i>
+              <h3>車両価格管理</h3>
+              <p>jg-dealerships基準価格・割引率・カスタム価格調整</p>
+            </div>
+            <div class="admin-card" @click="adminTab = 'history'">
+              <i class="fas fa-history"></i>
+              <h3>履歴管理</h3>
+              <p>落札履歴・海外輸出履歴の確認と削除</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 管理者タブ 1: オークション管理 -->
+        <div class="admin-pane" v-if="adminTab === 'auctions'">
+          <div class="pane-header">
+            <h2><i class="fas fa-gavel"></i> オークション管理</h2>
+            <button class="btn btn-secondary" @click="adminTab = 'home'">
+              <i class="fas fa-home"></i> ホームに戻る
+            </button>
+          </div>
+          <div class="table-card">
+            <table class="custom-table">
+              <thead>
+                <tr>
+                  <th>ナンバー</th>
+                  <th>車両名</th>
+                  <th>最低入札</th>
+                  <th>現在最高入札</th>
+                  <th>最高入札者</th>
+                  <th>展示状態</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="auc in adminAuctions" :key="auc.auction_id">
+                  <td><span class="badge">{{ auc.plate }}</span></td>
+                  <td><strong>{{ auc.name }}</strong></td>
+                  <td>${{ formatPrice(auc.min_price) }}</td>
+                  <td class="highlight">${{ formatPrice(auc.current_bid) }}</td>
+                  <td>{{ auc.highest_bidder_name || 'なし' }}</td>
+                  <td>
+                    <span class="badge badge-success" v-if="auc.display_slot">
+                      スロット {{ auc.display_slot }} 展示中
+                    </span>
+                    <span class="badge" v-else>未展示</span>
+                  </td>
+                  <td class="actions-cell">
+                    <button 
+                      class="btn btn-primary btn-sm" 
+                      v-if="!auc.display_slot" 
+                      @click="openDisplaySlotModal(auc)">
+                      <i class="fas fa-eye"></i> 車両展示
+                    </button>
+                    <button 
+                      class="btn btn-warning btn-sm" 
+                      v-else 
+                      @click="removeDisplaySlot(auc.display_slot)">
+                      <i class="fas fa-eye-slash"></i> 展示解除
+                    </button>
+                    <button class="btn btn-danger btn-sm" @click="submitCancelAuction(auc.auction_id)">
+                      <i class="fas fa-ban"></i> 出品キャンセル
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="adminAuctions.length === 0">
+                  <td colspan="7" class="text-center">出品中のオークションはありません。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 管理者タブ 2: 保有車両管理 -->
+        <div class="admin-pane" v-if="adminTab === 'vehicles'">
+          <div class="pane-header">
+            <h2><i class="fas fa-warehouse"></i> 保有車両管理</h2>
+            <button class="btn btn-secondary" @click="adminTab = 'home'">
+              <i class="fas fa-home"></i> ホームに戻る
+            </button>
+          </div>
+          <div class="table-card">
+            <table class="custom-table">
+              <thead>
+                <tr>
+                  <th>ナンバー</th>
+                  <th>車両名</th>
+                  <th>クラス</th>
+                  <th>元所有者</th>
+                  <th>基準価格</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="veh in companyVehicles" :key="veh.id">
+                  <td><span class="badge">{{ veh.plate }}</span></td>
+                  <td><strong>{{ veh.name }}</strong></td>
+                  <td>{{ veh.class_name }}</td>
+                  <td>{{ veh.original_owner_name || '不明' }}</td>
+                  <td>${{ formatPrice(veh.base_price) }}</td>
+                  <td class="actions-cell">
+                    <button class="btn btn-warning btn-sm" @click="adminReturnVehicle(veh.id)">
+                      <i class="fas fa-undo"></i> 元所有者に戻す
+                    </button>
+                    <button class="btn btn-success btn-sm" @click="adminExportVehicle(veh.id)">
+                      <i class="fas fa-ship"></i> 海外輸出
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="companyVehicles.length === 0">
+                  <td colspan="6" class="text-center">会社保管中の車両はありません。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 管理者タブ 3: 車両価格管理 -->
+        <div class="admin-pane" v-if="adminTab === 'prices'">
+          <div class="pane-header">
+            <h2><i class="fas fa-tags"></i> 車両価格管理 (jg-dealerships 連携)</h2>
+            <button class="btn btn-secondary" @click="adminTab = 'home'">
+              <i class="fas fa-home"></i> ホームに戻る
+            </button>
+          </div>
+          <div class="search-bar">
+            <input type="text" v-model="priceSearch" placeholder="モデル名やブランドで検索..." />
+          </div>
+          <div class="table-card">
+            <table class="custom-table">
+              <thead>
+                <tr>
+                  <th>モデル</th>
+                  <th>ブランド / 名称</th>
+                  <th>ディーラー定価</th>
+                  <th>割引後価格 ({{ priceList[0]?.discountPercent || 20 }}% OFF)</th>
+                  <th>カスタム設定価格</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in filteredPriceList" :key="item.model">
+                  <td><code>{{ item.model }}</code></td>
+                  <td><strong>{{ item.brand }} {{ item.name }}</strong></td>
+                  <td>${{ formatPrice(item.originalPrice) }}</td>
+                  <td>${{ formatPrice(item.calculatedPrice) }}</td>
+                  <td>
+                    <input 
+                      type="number" 
+                      class="inline-input" 
+                      v-model.number="item.customPrice" 
+                      step="1000" />
+                  </td>
+                  <td>
+                    <button class="btn btn-primary btn-sm" @click="saveVehiclePrice(item)">
+                      <i class="fas fa-save"></i> 保存
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 管理者タブ 4: 履歴UI -->
+        <div class="admin-pane" v-if="adminTab === 'history'">
+          <div class="pane-header">
+            <h2><i class="fas fa-history"></i> 履歴管理</h2>
+            <div class="pane-actions">
+              <button class="btn btn-danger btn-sm" @click="clearAllHistories('all')">
+                <i class="fas fa-trash-alt"></i> 全履歴削除
+              </button>
+              <button class="btn btn-secondary" @click="adminTab = 'home'">
+                <i class="fas fa-home"></i> ホームに戻る
+              </button>
+            </div>
+          </div>
+
+          <div class="history-subtabs">
+            <button class="nav-tab" :class="{ active: historySubTab === 'sales' }" @click="historySubTab = 'sales'">
+              <i class="fas fa-shopping-cart"></i> 落札履歴 ({{ histories.sales?.length || 0 }})
+            </button>
+            <button class="nav-tab" :class="{ active: historySubTab === 'exports' }" @click="historySubTab = 'exports'">
+              <i class="fas fa-ship"></i> 海外輸出履歴 ({{ histories.exports?.length || 0 }})
+            </button>
+          </div>
+
+          <div class="table-card" v-if="historySubTab === 'sales'">
+            <table class="custom-table">
+              <thead>
+                <tr>
+                  <th>日時</th>
+                  <th>ナンバー</th>
+                  <th>車両名</th>
+                  <th>種別</th>
+                  <th>落札金額</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="sale in histories.sales" :key="sale.id">
+                  <td>{{ sale.formatted_date }}</td>
+                  <td><span class="badge">{{ sale.plate }}</span></td>
+                  <td>{{ sale.name }}</td>
+                  <td><span class="badge badge-success">{{ sale.sale_type === 'instant_buy' ? '即決' : '入札落札' }}</span></td>
+                  <td class="highlight">${{ formatPrice(sale.sale_price) }}</td>
+                  <td>
+                    <button class="btn btn-danger btn-sm" @click="deleteHistoryItem('sale', sale.id)">
+                      <i class="fas fa-trash"></i> 削除
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="!histories.sales || histories.sales.length === 0">
+                  <td colspan="6" class="text-center">落札履歴はありません。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="table-card" v-if="historySubTab === 'exports'">
+            <table class="custom-table">
+              <thead>
+                <tr>
+                  <th>日時</th>
+                  <th>ナンバー</th>
+                  <th>車両名</th>
+                  <th>輸出金額</th>
+                  <th>担当者</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="exp in histories.exports" :key="exp.id">
+                  <td>{{ exp.formatted_date }}</td>
+                  <td><span class="badge">{{ exp.plate }}</span></td>
+                  <td>{{ exp.name }}</td>
+                  <td class="highlight">${{ formatPrice(exp.export_price) }}</td>
+                  <td>{{ exp.exported_by_name || '担当者' }}</td>
+                  <td>
+                    <button class="btn btn-danger btn-sm" @click="deleteHistoryItem('export', exp.id)">
+                      <i class="fas fa-trash"></i> 削除
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="!histories.exports || histories.exports.length === 0">
+                  <td colspan="6" class="text-center">海外輸出履歴はありません。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </main>
+
+      <!-- 展示スロット選択モーダル -->
+      <div class="modal-backdrop" v-if="showDisplayModal" @click.self="showDisplayModal = false">
+        <div class="modal-card small-modal">
+          <div class="modal-header">
+            <h3>展示スロットの選択</h3>
+            <button class="close-btn" @click="showDisplayModal = false"><i class="fas fa-times"></i></button>
+          </div>
+          <div class="modal-body">
+            <p>車両 <strong>{{ targetDisplayAuction?.name }} ({{ targetDisplayAuction?.plate }})</strong> を展示するスロットを選択してください。</p>
+            <div class="form-group">
+              <label>展示スロット番号</label>
+              <select v-model="selectedSlotId" class="inline-select">
+                <option v-for="n in displaySlotCount" :key="n" :value="n">スロット {{ n }}</option>
+              </select>
+            </div>
+            <div class="action-footer">
+              <button class="btn btn-primary btn-block" @click="confirmSetDisplay">
+                <i class="fas fa-check"></i> このスロットに展示する
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 車両詳細モーダル (入札・即決用) -->
+      <div class="modal-backdrop" v-if="selectedAuction" @click.self="selectedAuction = null">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h3>{{ selectedAuction.name }} <span>({{ selectedAuction.plate }})</span></h3>
+            <button class="close-btn" @click="selectedAuction = null"><i class="fas fa-times"></i></button>
+          </div>
+          <div class="modal-body">
+            <div class="modal-img-wrap">
+              <img :src="selectedAuction.image_url || defaultCarImage" alt="Car Image" @error="handleImgError" />
+            </div>
+
+            <!-- パフォーマンス表示 -->
+            <div class="perf-section">
+              <h4><i class="fas fa-tachometer-alt"></i> パフォーマンス情報 (jg-mechanic)</h4>
+              <div class="perf-bars">
+                <div class="perf-row">
+                  <span>エンジン</span>
+                  <div class="perf-bar"><div class="fill" :style="{ width: (selectedAuction.performance?.engine || 0) * 25 + '%' }"></div></div>
+                  <span>{{ getPerfLabel('engine', selectedAuction.performance?.engine) }}</span>
+                </div>
+                <div class="perf-row">
+                  <span>ブレーキ</span>
+                  <div class="perf-bar"><div class="fill" :style="{ width: (selectedAuction.performance?.brakes || 0) * 33.3 + '%' }"></div></div>
+                  <span>{{ getPerfLabel('brakes', selectedAuction.performance?.brakes) }}</span>
+                </div>
+                <div class="perf-row">
+                  <span>サスペンション</span>
+                  <div class="perf-bar"><div class="fill" :style="{ width: (selectedAuction.performance?.suspension || 0) * 25 + '%' }"></div></div>
+                  <span>{{ getPerfLabel('suspension', selectedAuction.performance?.suspension) }}</span>
+                </div>
+                <div class="perf-row">
+                  <span>ミッション</span>
+                  <div class="perf-bar"><div class="fill" :style="{ width: (selectedAuction.performance?.transmission || 0) * 33.3 + '%' }"></div></div>
+                  <span>{{ getPerfLabel('transmission', selectedAuction.performance?.transmission) }}</span>
+                </div>
+                <div class="perf-row">
+                  <span>アーマー</span>
+                  <div class="perf-bar"><div class="fill" :style="{ width: (selectedAuction.performance?.armour || 0) * 20 + '%' }"></div></div>
+                  <span>{{ getPerfLabel('armour', selectedAuction.performance?.armour) }}</span>
+                </div>
+                <div class="perf-row">
+                  <span>ターボ</span>
+                  <div class="perf-bar"><div class="fill" :style="{ width: selectedAuction.performance?.turbo ? '100%' : '0%' }"></div></div>
+                  <span>{{ selectedAuction.performance?.turbo ? '装着済' : '未装着' }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 価格・入札フォーム -->
+            <div class="bid-section">
+              <div class="current-info">
+                <div>
+                  <span class="label">現在最高入札</span>
+                  <span class="val highlight">${{ formatPrice(selectedAuction.current_bid) }}</span>
+                </div>
+                <div v-if="selectedAuction.instant_price > 0">
+                  <span class="label">即決価格</span>
+                  <span class="val instant">${{ formatPrice(selectedAuction.instant_price) }}</span>
+                </div>
+                <div>
+                  <span class="label">オークション残り時間</span>
+                  <span class="val">{{ getRemainingTime(selectedAuction.end_time_ms) }}</span>
+                </div>
+              </div>
+
+              <div class="bid-action-box">
+                <div class="input-with-btn">
+                  <input 
+                    type="number" 
+                    v-model.number="bidInputAmount" 
+                    :min="(selectedAuction.current_bid || selectedAuction.min_price) + 1000" 
+                    step="1000" 
+                    placeholder="入札金額を入力 ($)" />
+                  <button class="btn btn-primary" @click="submitBid">
+                    <i class="fas fa-gavel"></i> 入札する
+                  </button>
+                </div>
+                <p class="bid-note">※入札時に銀行からの出金は発生しません。落札時に決済されます。</p>
+
+                <div class="instant-action" v-if="selectedAuction.instant_price > 0">
+                  <button class="btn btn-success btn-block" @click="submitInstantBuy">
+                    <i class="fas fa-bolt"></i> 即決価格 (${{ formatPrice(selectedAuction.instant_price) }}) で今すぐ落札
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- App Script -->
+  <script src="js/app.js"></script>
+</body>
+</html>
