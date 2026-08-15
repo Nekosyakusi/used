@@ -4,13 +4,28 @@ local QBCore = exports['qb-core']:GetCoreObject()
 --  車両スポーン & プロパティ適用処理
 -- =============================================================
 
+local function IsSpawnPointFree(coords, radius)
+    return not IsPositionOccupied(coords.x, coords.y, coords.z, radius, false, true, true, false, false, 0, false)
+end
+
+function FindFreeSpawnPoint()
+    local radius = (Config.Pickup and Config.Pickup.SpawnClearRadius) or 2.5
+    local candidates = { Config.Locations.DeliverySpawnPoint }
+    for _, coords in ipairs(Config.Locations.DeliverySpawnPointsAlt or {}) do
+        candidates[#candidates+1] = coords
+    end
+    for _, coords in ipairs(candidates) do
+        if IsSpawnPointFree(coords, radius) then return coords end
+    end
+    return nil
+end
+
 function SpawnClaimedVehicle(vehInfo)
     if not vehInfo or not vehInfo.model then return false, '車両データが無効です。' end
 
-    local spawnCoords = Config.Locations.DeliverySpawnPoint
-    local clear = IsPositionOccupied(spawnCoords.x, spawnCoords.y, spawnCoords.z, 2.5, false, true, true, false, false, 0, false)
-    if clear then
-        return false, '車両の受け取り場所が塞がっています。少し待ってから再度お試しください。'
+    local spawnCoords = FindFreeSpawnPoint()
+    if not spawnCoords then
+        return false, '車両の受け取り場所が塞がっています。'
     end
 
     local modelHash = type(vehInfo.model) == 'number' and vehInfo.model or GetHashKey(vehInfo.model)
@@ -28,6 +43,10 @@ function SpawnClaimedVehicle(vehInfo)
 
     local veh = CreateVehicle(modelHash, spawnCoords.x, spawnCoords.y, spawnCoords.z, spawnCoords.w, true, false)
     SetModelAsNoLongerNeeded(modelHash)
+
+    if not DoesEntityExist(veh) then
+        return false, '車両のスポーンに失敗しました。'
+    end
 
     local netId = NetworkGetNetworkIdFromEntity(veh)
     SetNetworkIdCanMigrate(netId, true)
